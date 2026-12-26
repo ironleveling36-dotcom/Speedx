@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>REMIX Checker</title>
+<style>
+:root{--bg:#080D0A;--panel:#101A14;--border:#354B3C;--text:#E5F2E8;--muted:#A5B9AA;--accent:#74F59A;--err:#FF9992;--warn:#FFD27A}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;min-height:100vh}
+header{padding:16px 5%;border-bottom:1px solid var(--border);background:var(--panel);display:flex;align-items:center;gap:12px}
+header strong{color:var(--accent);letter-spacing:.05em}
+main{width:min(900px,92%);margin:24px auto}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:16px}
+h2{font-size:15px;margin-bottom:12px;color:var(--accent)}
+input{width:100%;background:#0a080c;border:1px solid var(--border);border-radius:8px;padding:12px;color:var(--text);font:inherit;margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{background:var(--accent);color:#08150C;border:0;padding:10px 14px;border-radius:8px;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--border);color:var(--muted)}
+button.danger{background:rgba(255,153,146,.15);color:var(--err);border:1px solid var(--err)}
+.platforms{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.platforms button{font-size:12px}
+.result{margin-top:14px;font-family:ui-monospace,monospace;font-size:13px}
+.ok{color:var(--accent)}.bad{color:var(--err)}.skip{color:var(--warn)}
+.proxy-row{display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.dot.ok{background:var(--accent)}.dot.bad{background:var(--err)}.dot.unk{background:var(--muted)}
+textarea{width:100%;height:100px;background:#0a080c;border:1px solid var(--border);border-radius:8px;padding:10px;color:var(--text);font-family:ui-monospace,monospace}
+</style>
+</head>
+<body>
+<header><strong>REMIX CHECKER</strong><span style="color:var(--muted);font-size:13px">super-fast · proxy-aware · one-click all</span></header>
+<main>
+  <div class="card">
+    <h2>Check Number</h2>
+    <input id="mobile" placeholder="10-digit mobile" maxlength="15"/>
+    <div class="platforms" id="plats"></div>
+    <button onclick="checkAll()">Check ALL Platforms</button>
+    <div class="result" id="out"></div>
+  </div>
+  <div class="card">
+    <h2>Proxies</h2>
+    <div class="row">
+      <input id="proxyUrl" placeholder="http://user:pass@host:port" style="flex:1"/>
+      <button onclick="addProxy()">Add</button>
+    </div>
+    <textarea id="bulk" placeholder="bulk paste — one per line"></textarea>
+    <button onclick="bulkAdd()">Bulk Add</button>
+    <div id="proxyList" style="margin-top:12px"></div>
+  </div>
+</main>
+<script>
+const PLATS = {{ platforms|tojson }};
+const box = document.getElementById('plats');
+PLATS.forEach(p => {
+  const b = document.createElement('button');
+  b.textContent = p;
+  b.className = 'ghost';
+  b.onclick = () => checkOne(p);
+  box.appendChild(b);
+});
+
+async function checkOne(p){
+  const m = document.getElementById('mobile').value.trim();
+  const out = document.getElementById('out');
+  out.textContent = 'checking ' + p + '...';
+  const r = await fetch('/api/check/' + p, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mobile:m})});
+  const d = await r.json();
+  const cls = d.status === 'REGISTERED' ? 'ok' : d.status === 'NOT_REGISTERED' ? 'bad' : 'skip';
+  out.innerHTML = `<div class="${cls}">${p.toUpperCase()} · ${d.status} · ${d.ms||0}ms</div>`;
+}
+
+async function checkAll(){
+  const m = document.getElementById('mobile').value.trim();
+  const out = document.getElementById('out');
+  out.textContent = 'checking all...';
+  const r = await fetch('/api/check/all', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mobile:m})});
+  const d = await r.json();
+  let html = `<div style="margin-bottom:8px">total ${d.ms}ms</div>`;
+  for (const [k,v] of Object.entries(d.results||{})){
+    const cls = v.status === 'REGISTERED' ? 'ok' : v.status === 'NOT_REGISTERED' ? 'bad' : 'skip';
+    html += `<div class="${cls}">${k.padEnd(12)} ${v.status}</div>`;
+  }
+  out.innerHTML = html;
+}
+
+async function loadProxies(){
+  const r = await fetch('/api/proxies');
+  const d = await r.json();
+  const box = document.getElementById('proxyList');
+  box.innerHTML = (d.proxies||[]).map(p => {
+    const dot = p.ok === true ? 'ok' : p.ok === false ? 'bad' : 'unk';
+    return `<div class="proxy-row"><span class="dot ${dot}"></span><span style="flex:1;font-family:monospace;font-size:12px">${p.url}</span><span>${p.ms||0}ms</span><button class="ghost" onclick="testProxy('${p.url}')">Test</button></div>`;
+  }).join('') || '<div style="color:var(--muted)">no proxies</div>';
+}
+
+async function addProxy(){
+  const url = document.getElementById('proxyUrl').value.trim();
+  if(!url) return;
+  await fetch('/api/proxies', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
+  document.getElementById('proxyUrl').value = '';
+  loadProxies();
+}
+
+async function bulkAdd(){
+  const text = document.getElementById('bulk').value;
+  await fetch('/api/proxies/bulk', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text})});
+  document.getElementById('bulk').value = '';
+  loadProxies();
+}
+
+async function testProxy(url){
+  await fetch('/api/proxies/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
+  loadProxies();
+}
+
+loadProxies();
+</script>
+</body>
+</html>
